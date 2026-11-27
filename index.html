@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>三檔 ETF 配置計算</title>
+<meta name="description" content="VT 70% / VNQ 15% / AGG 15% 的新資金分股計算與持股比例檢查，自動帶入最新股價">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}[hidden]{display:none!important}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: one narrow working column — settings strip, two tabs (新資金分配 / 持股檢查), result tables with a proportion bar */
+:root{
+  --bg:#f5f6f3; --surface:#ffffff; --ink:#1d2421; --muted:#5f6b66; --line:#dde2de;
+  --accent:#1f6b52; --accent-soft:#e2efe9;
+  --c1:#1f6b52; --c2:#c07a1a; --c3:#4b62a8;
+  --ok:#2f7d4f; --warn:#b06a00; --bad:#b3372c;
+  --ok-bg:#e4f2e9; --warn-bg:#fbefd9; --bad-bg:#f8e1de;
+  --sans:"Noto Sans TC",system-ui,-apple-system,"Microsoft JhengHei",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#141917; --surface:#1c2320; --ink:#e6ebe8; --muted:#9aa7a1; --line:#2e3833;
+  --accent:#5fc49c; --accent-soft:#1f3a2f;
+  --c1:#5fc49c; --c2:#e3a64b; --c3:#8ea2e6;
+  --ok:#6fcf93; --warn:#e6a94a; --bad:#ef7d72;
+  --ok-bg:#1d3527; --warn-bg:#3a2c12; --bad-bg:#3d1f1c; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141917; --surface:#1c2320; --ink:#e6ebe8; --muted:#9aa7a1; --line:#2e3833;
+  --accent:#5fc49c; --accent-soft:#1f3a2f;
+  --c1:#5fc49c; --c2:#e3a64b; --c3:#8ea2e6;
+  --ok:#6fcf93; --warn:#e6a94a; --bad:#ef7d72;
+  --ok-bg:#1d3527; --warn-bg:#3a2c12; --bad-bg:#3d1f1c; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.6}
+.wrap{max-width:760px;margin:0 auto;padding-block:28px 56px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:flex;flex-direction:column;gap:20px}
+h1{font-size:1.6rem;margin:0;text-wrap:balance;letter-spacing:.02em}
+h2{font-size:1.05rem;margin:0}
+.sub{color:var(--muted);margin:4px 0 0}
+.num,td.n,th.n{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.label{font-size:.75rem;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+
+/* settings table */
+.set-grid{display:grid;grid-template-columns:minmax(70px,1fr) 1fr 1.3fr;gap:8px 10px;align-items:center}
+.set-grid .h{font-size:.78rem;color:var(--muted)}
+.tick{display:flex;align-items:center;gap:8px;font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;width:100%;min-width:0}
+input.num{text-align:right}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.inline{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.inline>label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);flex:1 1 140px;min-width:0}
+.note{font-size:.82rem;color:var(--muted);margin:0}
+.warnline{font-size:.85rem;color:var(--bad);margin:0}
+.refresh{font:inherit;font-size:.85rem;background:var(--accent-soft);color:var(--accent);border:1px solid transparent;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:36px;font-weight:500}
+.refresh:hover{border-color:var(--accent)}
+.refresh:disabled{opacity:.6;cursor:wait}
+.quote-status{font-size:.8rem;color:var(--muted);margin:-6px 0 0}
+.quote-status.err{color:var(--bad)}
+.chg{display:block;font-size:.72rem;text-align:right;font-family:var(--mono);margin-top:2px}
+.chg.up{color:var(--ok)} .chg.down{color:var(--bad)}
+.pricecell{display:flex;flex-direction:column;min-width:0}
+
+/* tabs */
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line)}
+.tab{font:inherit;font-weight:500;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:10px 14px;cursor:pointer;margin-bottom:-1px}
+.tab[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+
+.big{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.big input{font-size:1.25rem;font-family:var(--mono);flex:1 1 200px}
+.big select{flex:0 0 110px}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:.9rem;cursor:pointer}
+.inline>label.check{flex:1 1 240px;flex-direction:row;font-size:.9rem;color:var(--ink);min-width:0}
+.check input{width:18px;height:18px;flex:none;margin-top:4px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;font-size:.85rem;background:var(--surface);color:var(--muted);border:0;padding:6px 12px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);font-weight:700}
+
+/* tables */
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.9rem;min-width:520px}
+th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-weight:500;color:var(--muted);font-size:.78rem}
+td.n,th.n{text-align:right}
+tfoot td{font-weight:700;border-bottom:0}
+.shares{font-weight:600;color:var(--accent);font-size:1.05rem}
+
+/* bars */
+.bars{display:flex;flex-direction:column;gap:6px}
+.barrow{display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:center;font-size:.78rem;color:var(--muted)}
+.bar{display:flex;height:18px;border-radius:4px;overflow:hidden;background:var(--line)}
+.bar span{height:100%;transition:width .3s}
+@media (prefers-reduced-motion:reduce){.bar span{transition:none}}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+
+.summary{display:flex;gap:10px;flex-wrap:wrap}
+.stat{flex:1 1 150px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.stat b{display:block;font-family:var(--mono);font-size:1.15rem;font-variant-numeric:tabular-nums}
+.stat small{color:var(--muted);font-size:.78rem}
+
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:.78rem;font-weight:500}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.buy{color:var(--ok)} .sell{color:var(--bad)}
+footer{font-size:.78rem;color:var(--muted)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font:inherit;font-size:.85rem;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:6px 14px;cursor:pointer;min-height:36px}
+.chip:hover{border-color:var(--accent);color:var(--accent)}
+.order{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--accent-soft);border-radius:10px;padding:12px 14px}
+.order .lbl{font-size:.78rem;color:var(--muted);flex-basis:100%}
+.order b{font-size:1.15rem;color:var(--accent);flex:1 1 auto;min-width:0}
+.copy{font:inherit;font-size:.85rem;background:var(--accent);color:var(--surface);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;min-height:38px}
+@media (max-width:480px){.set-grid{grid-template-columns:1fr 1fr 1.2fr}input,select{font-size:16px}.tab{flex:1;padding:12px 6px}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>三檔 ETF 配置計算</h1>
+    <p class="sub">目標比例 VT 70%・VNQ 15%・AGG 15%。輸入最新股價，算出一筆錢要買幾股，或檢查目前持股有沒有偏離。</p>
+  </header>
+
+  <section class="panel" aria-labelledby="set-h">
+    <div class="inline" style="justify-content:space-between;align-items:center">
+      <h2 id="set-h">標的與股價</h2>
+      <button class="refresh" id="refreshBtn">↻ 更新報價</button>
+    </div>
+    <p class="quote-status" id="quoteStatus" aria-live="polite">正在取得最新報價…</p>
+    <div class="set-grid" id="setGrid">
+      <span class="h">代號</span><span class="h">目標 %</span><span class="h">目前股價 (USD)</span>
+    </div>
+    <p class="warnline" id="sumWarn" hidden></p>
+    <div class="inline">
+      <label>台幣兌美元匯率（1 USD = ? TWD）<input id="fx" class="num" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      <label>偏離容許範圍（百分點）<input id="band" class="num" type="number" step="0.5" min="0" inputmode="decimal"></label>
+    </div>
+    <p class="note" id="sampleNote">股價和匯率會在打開頁面時自動帶入，也可以自己改。持股數預設是範例，請改成自己的股數；修改後會記在這台裝置的瀏覽器裡。</p>
+  </section>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-alloc" aria-controls="view-alloc" aria-selected="true">① 新資金分配</button>
+    <button class="tab" role="tab" id="tab-check" aria-controls="view-check" aria-selected="false">② 持股比例檢查</button>
+  </div>
+
+  <!-- 1. allocation -->
+  <section class="panel" id="view-alloc" role="tabpanel" aria-labelledby="tab-alloc">
+    <div class="big">
+      <input id="amount" type="number" min="0" step="1000" inputmode="decimal" aria-label="投入金額">
+      <select id="cur" aria-label="幣別"><option value="TWD">台幣</option><option value="USD">美元</option></select>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="order" aria-live="polite">
+      <span class="lbl">下單清單</span>
+      <b id="orderText"></b>
+      <button class="copy" id="copyBtn">複製</button>
+    </div>
+    <div class="inline" style="align-items:center;justify-content:space-between">
+      <div class="seg" role="group" aria-label="股數單位">
+        <button id="m-whole" aria-pressed="true">整股</button>
+        <button id="m-frac" aria-pressed="false">可買零股</button>
+      </div>
+      <label class="check"><input type="checkbox" id="useHold"> <span>把目前持股算進去（用新錢補足偏低的標的）</span></label>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>代號</th><th class="n">目標</th><th class="n">應投入</th><th class="n">買入股數</th><th class="n">實際金額</th><th class="n">買後比例</th></tr></thead>
+      <tbody id="allocBody"></tbody>
+      <tfoot id="allocFoot"></tfoot>
+    </table></div>
+    <div class="bars" id="allocBars"></div>
+    <p class="note" id="allocNote"></p>
+  </section>
+
+  <!-- 2. check -->
+  <section class="panel" id="view-check" role="tabpanel" aria-labelledby="tab-check" hidden>
+    <h2>目前持有股數</h2>
+    <div class="set-grid" id="holdGrid" style="grid-template-columns:minmax(70px,1fr) 2.3fr">
+      <span class="h">代號</span><span class="h">持有股數</span>
+    </div>
+    <div class="summary" id="checkSummary"></div>
+    <div class="bars" id="checkBars"></div>
+    <div class="tbl"><table>
+      <thead><tr><th>代號</th><th class="n">市值 (USD)</th><th class="n">目前</th><th class="n">目標</th><th class="n">差距</th><th>狀態</th><th class="n">再平衡</th></tr></thead>
+      <tbody id="checkBody"></tbody>
+    </table></div>
+    <p class="note">「再平衡」是不加新錢、只靠買賣把比例調回目標時，每檔要買或賣的整股數。偏差在容許範圍內通常不必動，下次投入新資金時用「① 新資金分配」並勾選「把目前持股算進去」即可慢慢拉回。</p>
+  </section>
+
+  <footer>股價來自 Yahoo Finance，美股交易時段約每 15 分鐘更新一次，可能有延遲；匯率來自 ExchangeRate-API，每日更新。下單前請以券商報價為準。計算未含手續費、匯差與稅負。整股模式剩下的零頭會保留為現金。本頁只做數學計算，不構成投資建議。</footer>
+</div>
+
+<script>
+const COLORS=['var(--c1)','var(--c2)','var(--c3)'];
+const DEFAULTS={
+  assets:[{t:'VT',w:70,p:130},{t:'VNQ',w:15,p:90},{t:'AGG',w:15,p:100}],
+  fx:32, band:5, amount:100000, cur:'TWD', mode:'whole', useHold:false, hold:[54,17,15]
+};
+let S=load();
+function load(){
+  try{const raw=localStorage.getItem('etf-alloc-live-v1');if(raw){const o=JSON.parse(raw);return Object.assign(structuredClone(DEFAULTS),o,{edited:true});}}catch(e){}
+  return structuredClone(DEFAULTS);
+}
+function save(){try{localStorage.setItem('etf-alloc-live-v1',JSON.stringify(S));}catch(e){}}
+
+const $=id=>document.getElementById(id);
+const usd=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const twd=v=>'NT$'+Math.round(v).toLocaleString('en-US');
+const pct=v=>(v*100).toFixed(1)+'%';
+const fmtSh=v=>S.mode==='whole'?String(Math.round(v)):(+v.toFixed(4)).toString();
+const num=v=>{const n=parseFloat(v);return isFinite(n)&&n>=0?n:0};
+
+/* build inputs */
+function buildInputs(){
+  const g=$('setGrid'),h=$('holdGrid');
+  S.assets.forEach((a,i)=>{
+    g.insertAdjacentHTML('beforeend',
+      `<span class="tick"><span class="dot" style="background:${COLORS[i]}"></span><input id="t${i}" value="${a.t}" aria-label="代號 ${i+1}" style="font-weight:700;padding:5px 7px"></span>
+       <input id="w${i}" class="num" type="number" step="1" min="0" inputmode="decimal" value="${a.w}" aria-label="${a.t} 目標比例">
+       <span class="pricecell"><input id="p${i}" class="num" type="number" step="0.01" min="0" inputmode="decimal" value="${a.p}" aria-label="${a.t} 股價"><span class="chg" id="c${i}"></span></span>`);
+    h.insertAdjacentHTML('beforeend',
+      `<span class="tick"><span class="dot" style="background:${COLORS[i]}"></span><span id="ht${i}">${a.t}</span></span>
+       <input id="h${i}" class="num" type="number" step="any" min="0" inputmode="decimal" value="${S.hold[i]}" aria-label="${a.t} 持有股數">`);
+  });
+  $('fx').value=S.fx;$('band').value=S.band;$('amount').value=S.amount;$('cur').value=S.cur;$('useHold').checked=S.useHold;
+  document.addEventListener('input',read);
+  document.addEventListener('change',read);
+  ['whole','frac'].forEach(m=>$('m-'+m).addEventListener('click',()=>{S.mode=m;render();save();}));
+  ['alloc','check'].forEach(v=>$('tab-'+v).addEventListener('click',()=>showTab(v)));
+}
+function showTab(v){
+  ['alloc','check'].forEach(x=>{$('tab-'+x).setAttribute('aria-selected',x===v);$('view-'+x).hidden=x!==v;});
+  try{sessionStorage.setItem('etf-tab',v)}catch(e){}
+}
+function read(e){
+  S.assets.forEach((a,i)=>{a.t=$('t'+i).value.trim().toUpperCase()||('#'+(i+1));a.w=num($('w'+i).value);a.p=num($('p'+i).value);S.hold[i]=num($('h'+i).value);$('ht'+i).textContent=a.t;});
+  // a typed price overrides the quote; a changed ticker picks up its quote if we have one
+  S.assets.forEach((a,i)=>{
+    if(e&&e.target.id==='p'+i) $('c'+i).textContent='手動輸入',$('c'+i).className='chg';
+    if(e&&e.target.id==='t'+i) applyQuote(i);
+  });
+  S.fx=num($('fx').value);S.band=num($('band').value);S.amount=num($('amount').value);S.cur=$('cur').value;S.useHold=$('useHold').checked;
+  S.edited=true;render();save();
+}
+
+/* live quotes: prices.json is refreshed by a GitHub Actions job every ~15 min during US market hours;
+   the USD→TWD rate comes straight from open.er-api.com (updated daily) */
+let Q=null;
+function applyQuote(i){
+  const a=S.assets[i],q=Q&&Q.quotes&&Q.quotes[a.t],c=$('c'+i);
+  if(!q){c.textContent=Q?'無自動報價':'';c.className='chg';return false;}
+  a.p=q.price;$('p'+i).value=q.price;
+  if(q.prevClose>0){const d=q.price/q.prevClose-1;c.textContent=(d>=0?'▲ +':'▼ ')+(d*100).toFixed(2)+'%';c.className='chg '+(d>=0?'up':'down');}
+  else{c.textContent='';c.className='chg';}
+  return true;
+}
+const nyTime=ts=>new Intl.DateTimeFormat('zh-TW',{timeZone:'America/New_York',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(ts*1000));
+async function loadQuotes(){
+  const btn=$('refreshBtn'),st=$('quoteStatus');
+  btn.disabled=true;btn.textContent='更新中…';st.className='quote-status';st.textContent='正在取得最新報價…';
+  const [pr,fr]=await Promise.allSettled([
+    fetch('prices.json?t='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}),
+    fetch('https://open.er-api.com/v6/latest/USD').then(r=>r.json())
+  ]);
+  const msg=[];let bad=false;
+  if(pr.status==='fulfilled'){
+    Q=pr.value;
+    const got=S.assets.map((a,i)=>applyQuote(i));
+    const times=S.assets.map(a=>Q.quotes[a.t]&&Q.quotes[a.t].time).filter(Boolean);
+    if(times.length) msg.push(`股價：美東 ${nyTime(Math.max(...times))} 成交價`);
+    const miss=S.assets.filter((a,i)=>!got[i]).map(a=>a.t);
+    if(miss.length){msg.push(`${miss.join('、')} 沒有自動報價，請手動輸入`);bad=true;}
+  }else{msg.push('股價暫時抓不到，請手動輸入');bad=true;}
+  const rate=fr.status==='fulfilled'&&fr.value&&fr.value.rates&&fr.value.rates.TWD;
+  if(rate){S.fx=+rate.toFixed(3);$('fx').value=S.fx;msg.push(`匯率 1 USD = ${S.fx} TWD`);}
+  else{msg.push('匯率暫時抓不到');bad=true;}
+  st.textContent=msg.join('・');st.className='quote-status'+(bad?' err':'');
+  btn.disabled=false;btn.textContent='↻ 更新報價';
+  render();save();
+}
+
+/* core math */
+function weights(){const s=S.assets.reduce((a,b)=>a+b.w,0);return S.assets.map(a=>s>0?a.w/s:0);}
+
+// returns {shares[], spent[], cash}
+function allocate(budget,existing){
+  const w=weights(),P=S.assets.map(a=>a.p),n=P.length;
+  const total=existing.reduce((a,b)=>a+b,0)+budget;
+  // dollar need per asset to reach target after investing
+  let need=w.map((wi,i)=>Math.max(0,wi*total-existing[i]));
+  const ns=need.reduce((a,b)=>a+b,0);
+  need=need.map(x=>ns>0?x*budget/ns:0);
+  const sh=new Array(n).fill(0);
+  if(S.mode==='frac'){
+    for(let i=0;i<n;i++) sh[i]=P[i]>0?Math.floor(need[i]/P[i]*1e4)/1e4:0;
+  }else{
+    for(let i=0;i<n;i++) sh[i]=P[i]>0?Math.floor(need[i]/P[i]):0;
+    // greedy: spend leftover on the asset furthest below target that still fits
+    let cash=budget-sh.reduce((s,x,i)=>s+x*P[i],0);
+    for(let guard=0;guard<10000;guard++){
+      let best=-1,bestGap=-Infinity;
+      for(let i=0;i<n;i++){
+        if(P[i]<=0||P[i]>cash+1e-9||w[i]===0)continue;
+        const gap=w[i]*total-(existing[i]+sh[i]*P[i]); // dollars still under target
+        if(gap>bestGap){bestGap=gap;best=i;}
+      }
+      if(best<0)break;
+      sh[best]++;cash-=P[best];
+    }
+  }
+  const spent=sh.map((x,i)=>x*P[i]);
+  return {shares:sh,spent,cash:budget-spent.reduce((a,b)=>a+b,0),need};
+}
+
+function barsHTML(rows){
+  return rows.map(r=>`<div class="barrow"><span>${r.label}</span><div class="bar">${
+    r.parts.map((v,i)=>`<span style="width:${(v*100).toFixed(2)}%;background:${COLORS[i]}" title="${S.assets[i].t} ${pct(v)}"></span>`).join('')}</div></div>`).join('')
+  + `<div class="legend">${S.assets.map((a,i)=>`<span><i style="background:${COLORS[i]}"></i>${a.t}</span>`).join('')}</div>`;
+}
+
+function render(){
+  const w=weights(),P=S.assets.map(a=>a.p);
+  const sumW=S.assets.reduce((a,b)=>a+b.w,0);
+  $('sumWarn').hidden=Math.abs(sumW-100)<1e-6;
+  $('sumWarn').textContent=`目標比例加總是 ${+sumW.toFixed(2)}%，不是 100%。下面的計算會自動按比例換算。`;
+  $('m-whole').setAttribute('aria-pressed',S.mode==='whole');$('m-frac').setAttribute('aria-pressed',S.mode==='frac');
+  const missing=P.some(p=>p<=0);
+
+  /* ---- 1. allocation ---- */
+  const toUSD=S.cur==='TWD'?(S.fx>0?S.amount/S.fx:0):S.amount;
+  const existing=S.useHold?S.hold.map((h,i)=>h*P[i]):[0,0,0];
+  const r=allocate(toUSD,existing);
+  const after=existing.map((v,i)=>v+r.spent[i]);
+  const afterTot=after.reduce((a,b)=>a+b,0);
+  const showTwd=S.cur==='TWD'&&S.fx>0;
+  $('allocBody').innerHTML=S.assets.map((a,i)=>`<tr>
+    <td><span class="tick"><span class="dot" style="background:${COLORS[i]}"></span>${a.t}</span></td>
+    <td class="n">${pct(w[i])}</td>
+    <td class="n">${usd(r.need[i])}</td>
+    <td class="n shares">${fmtSh(r.shares[i])} 股</td>
+    <td class="n">${usd(r.spent[i])}${showTwd?`<br><small style="color:var(--muted)">${twd(r.spent[i]*S.fx)}</small>`:''}</td>
+    <td class="n">${afterTot>0?pct(after[i]/afterTot):'–'}</td></tr>`).join('');
+  const spentTot=r.spent.reduce((a,b)=>a+b,0);
+  $('allocFoot').innerHTML=`<tr><td>合計</td><td></td><td class="n">${usd(toUSD)}</td><td></td><td class="n">${usd(spentTot)}${showTwd?`<br><small style="color:var(--muted);font-weight:400">${twd(spentTot*S.fx)}</small>`:''}</td><td></td></tr>
+    <tr><td colspan="4" style="font-weight:400;color:var(--muted)">剩餘現金</td><td class="n">${usd(r.cash)}${showTwd?`<br><small style="color:var(--muted);font-weight:400">${twd(r.cash*S.fx)}</small>`:''}</td><td></td></tr>`;
+  $('allocBars').innerHTML=afterTot>0?barsHTML([{label:'目標',parts:w},{label:S.useHold?'買後':'實際',parts:after.map(v=>v/afterTot)}]):'';
+  let note='';
+  if(missing) note='有股價是 0，請先填入每檔的股價。';
+  else if(S.cur==='TWD'&&S.fx<=0) note='請填入匯率。';
+  else{
+    note=S.cur==='TWD'?`${twd(S.amount)} ÷ 匯率 ${S.fx} ≈ ${usd(toUSD)}。`:'';
+    note+=S.mode==='whole'?'整股模式先按比例取整數股，剩下的錢再一股一股補到最低於目標的那一檔。':'零股模式算到小數 4 位，實際可買單位依券商規定。';
+    if(S.useHold) note+=` 已把目前持股（${usd(existing.reduce((a,b)=>a+b,0))}）一起算，新錢優先補比例偏低的標的。`;
+  }
+  $('allocNote').textContent=note;
+  const parts=S.assets.map((a,i)=>r.shares[i]>0?`${a.t} ${fmtSh(r.shares[i])} 股`:null).filter(Boolean);
+  $('orderText').textContent=missing||!parts.length?'金額不足以買進任何一股':'買 '+parts.join('・');
+
+  /* ---- 2. check ---- */
+  const val=S.hold.map((h,i)=>h*P[i]);
+  const tot=val.reduce((a,b)=>a+b,0);
+  const band=S.band/100;
+  let maxDev=0;
+  const rows=S.assets.map((a,i)=>{
+    const cur=tot>0?val[i]/tot:0, d=cur-w[i]; maxDev=Math.max(maxDev,Math.abs(d));
+    const st=Math.abs(d)<=band/2?['ok','正常']:Math.abs(d)<=band?['warn','留意']:['bad','需調整'];
+    const delta=P[i]>0?Math.round((w[i]*tot-val[i])/P[i]):0;
+    const act=delta>0?`<span class="buy">買 ${delta} 股</span>`:delta<0?`<span class="sell">賣 ${-delta} 股</span>`:'不動';
+    return `<tr><td><span class="tick"><span class="dot" style="background:${COLORS[i]}"></span>${a.t}</span></td>
+      <td class="n">${usd(val[i])}</td><td class="n">${pct(cur)}</td><td class="n">${pct(w[i])}</td>
+      <td class="n">${(d>=0?'+':'')+(d*100).toFixed(1)}</td><td><span class="pill ${st[0]}">${st[1]}</span></td><td class="n">${act}</td></tr>`;
+  });
+  if(tot>0){
+    $('checkBody').innerHTML=rows.join('');
+    $('checkBars').innerHTML=barsHTML([{label:'目標',parts:w},{label:'目前',parts:val.map(v=>v/tot)}]);
+    const overall=maxDev<=band/2?['ok','比例接近目標']:maxDev<=band?['warn','輕微偏離']:['bad','超出容許範圍'];
+    $('checkSummary').innerHTML=`<div class="stat"><small>總市值</small><b>${usd(tot)}</b>${S.fx>0?`<small>${twd(tot*S.fx)}</small>`:''}</div>
+      <div class="stat"><small>最大偏離</small><b>${(maxDev*100).toFixed(1)} 個百分點</b><span class="pill ${overall[0]}">${overall[1]}</span></div>`;
+  }else{
+    $('checkBody').innerHTML=`<tr><td colspan="7" style="color:var(--muted);white-space:normal">在上方填入每檔持有的股數，這裡會顯示目前比例和偏離程度。</td></tr>`;
+    $('checkBars').innerHTML='';$('checkSummary').innerHTML='';
+  }
+}
+
+function renderChips(){
+  const list=S.cur==='TWD'?[[30000,'3 萬'],[50000,'5 萬'],[100000,'10 萬'],[300000,'30 萬'],[1000000,'100 萬']]
+                          :[[1000,'$1,000'],[3000,'$3,000'],[5000,'$5,000'],[10000,'$10,000'],[30000,'$30,000']];
+  $('chips').innerHTML=list.map(([v,l])=>`<button class="chip" data-v="${v}">${l}</button>`).join('');
+}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;$('amount').value=b.dataset.v;read();});
+$('cur').addEventListener('change',renderChips);
+$('copyBtn').addEventListener('click',async()=>{
+  const t=$('orderText').textContent,b=$('copyBtn');
+  try{await navigator.clipboard.writeText(t);b.textContent='已複製';}
+  catch(e){const r=document.createRange();r.selectNodeContents($('orderText'));const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='已選取';}
+  setTimeout(()=>b.textContent='複製',1500);
+});
+
+buildInputs();
+renderChips();
+$('refreshBtn').addEventListener('click',loadQuotes);
+loadQuotes();
+try{const t=sessionStorage.getItem('etf-tab');if(t)showTab(t)}catch(e){}
+render();
+</script>
+</body>
+</html>
